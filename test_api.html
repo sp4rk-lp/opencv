@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>盲水印API测试</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        
+        .tab-container {
+            display: flex;
+            margin-bottom: 20px;
+        }
+        
+        .tab {
+            flex: 1;
+            padding: 15px;
+            text-align: center;
+            background-color: #e0e0e0;
+            cursor: pointer;
+            border: 1px solid #ccc;
+        }
+        
+        .tab.active {
+            background-color: #007bff;
+            color: white;
+        }
+        
+        .tab-content {
+            display: none;
+        }
+        
+        .tab-content.active {
+            display: block;
+        }
+        
+        .form-group {
+            margin-bottom: 20px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+        
+        input[type="file"],
+        input[type="text"],
+        input[type="number"],
+        select {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            box-sizing: border-box;
+        }
+        
+        .btn {
+            background-color: #007bff;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        
+        .btn:hover {
+            background-color: #0056b3;
+        }
+        
+        .btn:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .result {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 5px;
+            background-color: #f8f9fa;
+        }
+        
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        
+        .error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        
+        .image-preview {
+            max-width: 300px;
+            max-height: 300px;
+            margin: 10px 0;
+        }
+        
+        .user-id-display {
+            margin-top: 10px;
+            padding: 10px;
+            background-color: #e9ecef;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>盲水印API测试页面</h1>
+        
+        <div class="tab-container">
+            <div class="tab active" onclick="switchTab('encrypt')">图片加密</div>
+            <div class="tab" onclick="switchTab('decrypt')">图片解密</div>
+        </div>
+        
+        <!-- 加密页面 -->
+        <div id="encrypt-tab" class="tab-content active">
+            <h2>图片加密 - 嵌入水印</h2>
+            <form id="encrypt-form">
+                <div class="form-group">
+                    <label for="encrypt-image">选择图片:</label>
+                    <input type="file" id="encrypt-image" name="image" accept="image/*" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="wm-content">水印内容:</label>
+                    <input type="text" id="wm-content" name="wm_content" placeholder="输入要嵌入的文本水印" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="wm-mode-encrypt">水印模式:</label>
+                    <select id="wm-mode-encrypt" name="wm_mode">
+                        <option value="str">文本</option>
+                        <option value="img">图片</option>
+                        <option value="bit">二进制</option>
+                    </select>
+                </div>
+                
+                <div class="form-group">
+                    <label for="password-img-encrypt">图片密钥 (数字):</label>
+                    <input type="number" id="password-img-encrypt" name="password_img" value="1" min="1" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="password-wm-encrypt">水印密钥 (数字):</label>
+                    <input type="number" id="password-wm-encrypt" name="password_wm" value="1" min="1" required>
+                </div>
+                
+                <button type="submit" class="btn" id="encrypt-btn">嵌入水印</button>
+            </form>
+            
+            <div id="encrypt-result" class="result" style="display:none;"></div>
+            
+            <div id="user-id-encrypt" class="user-id-display" style="display:none;"></div>
+        </div>
+        
+        <!-- 解密页面 -->
+        <div id="decrypt-tab" class="tab-content">
+            <h2>图片解密 - 提取水印</h2>
+            <form id="decrypt-form">
+                <div class="form-group">
+                    <label for="decrypt-image">选择含水印图片:</label>
+                    <input type="file" id="decrypt-image" name="image" accept="image/*" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="wm-shape">水印形状 (用逗号分隔，如: [10,10]):</label>
+                    <input type="text" id="wm-shape" name="wm_shape" placeholder='例如: [10,10]' value="[10,10]" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="wm-mode-decrypt">水印模式:</label>
+                    <select id="wm-mode-decrypt" name="wm_mode">
+                        <option value="str">文本</option>
+                        <option value="img">图片</option>
+                        <option value="bit">二进制</option>
+                    </select>
+                </div>
+                
+                <div class="form-group">
+                    <label for="user-id-input">用户ID (可选，用于获取保存的密钥):</label>
+                    <input type="text" id="user-id-input" name="user_id" placeholder="输入加密时的用户ID">
+                </div>
+                
+                <div class="form-group">
+                    <label for="password-img-decrypt">图片密钥 (数字):</label>
+                    <input type="number" id="password-img-decrypt" name="password_img" value="1" min="1" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="password-wm-decrypt">水印密钥 (数字):</label>
+                    <input type="number" id="password-wm-decrypt" name="password_wm" value="1" min="1" required>
+                </div>
+                
+                <button type="submit" class="btn" id="decrypt-btn">提取水印</button>
+            </form>
+            
+            <div id="decrypt-result" class="result" style="display:none;"></div>
+        </div>
+    </div>
+
+    <script>
+        // 切换标签页
+        function switchTab(tabName) {
+            // 隐藏所有标签页
+            document.querySelectorAll('.tab-content').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            
+            // 移除所有标签的激活状态
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            
+            // 激活选中的标签页
+            document.getElementById(`${tabName}-tab`).classList.add('active');
+            
+            // 激活选中的标签
+            event.target.classList.add('active');
+        }
+
+        // 加密表单提交
+        document.getElementById('encrypt-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const formData = new FormData(this);
+            const encryptBtn = document.getElementById('encrypt-btn');
+            
+            // 显示加载状态
+            encryptBtn.disabled = true;
+            encryptBtn.textContent = '处理中...';
+            
+            try {
+                const response = await fetch('http://localhost:5000/api/encrypt', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const result = await response.json();
+                
+                const resultDiv = document.getElementById('encrypt-result');
+                
+                if (result.success) {
+                    resultDiv.className = 'result success';
+                    resultDiv.innerHTML = `
+                        <h3>✅ 水印嵌入成功!</h3>
+                        <p><strong>用户ID:</strong> ${result.user_id}</p>
+                        <p><strong>状态:</strong> ${result.message}</p>
+                        <p><a href="http://localhost:5000/api/download/${result.output_file.split('/').pop()}" download class="btn">下载含水印图片</a></p>
+                    `;
+                    
+                    // 显示用户ID
+                    const userIdDiv = document.getElementById('user-id-encrypt');
+                    userIdDiv.innerHTML = `<strong>您的用户ID:</strong> ${result.user_id} (请保存此ID用于解密)`;
+                    userIdDiv.style.display = 'block';
+                } else {
+                    resultDiv.className = 'result error';
+                    resultDiv.innerHTML = `<h3>❌ 错误</h3><p>${result.error || '处理失败'}</p>`;
+                }
+                
+                resultDiv.style.display = 'block';
+            } catch (error) {
+                const resultDiv = document.getElementById('encrypt-result');
+                resultDiv.className = 'result error';
+                resultDiv.innerHTML = `<h3>❌ 错误</h3><p>网络请求失败: ${error.message}</p>`;
+                resultDiv.style.display = 'block';
+            } finally {
+                encryptBtn.disabled = false;
+                encryptBtn.textContent = '嵌入水印';
+            }
+        });
+
+        // 解密表单提交
+        document.getElementById('decrypt-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const formData = new FormData(this);
+            const decryptBtn = document.getElementById('decrypt-btn');
+            
+            // 显示加载状态
+            decryptBtn.disabled = true;
+            decryptBtn.textContent = '处理中...';
+            
+            try {
+                const response = await fetch('http://localhost:5000/api/decrypt', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const result = await response.json();
+                
+                const resultDiv = document.getElementById('decrypt-result');
+                
+                if (result.success) {
+                    resultDiv.className = 'result success';
+                    resultDiv.innerHTML = `
+                        <h3>✅ 水印提取成功!</h3>
+                        <p><strong>提取的水印:</strong> ${result.extracted_wm}</p>
+                        <p><strong>状态:</strong> ${result.message}</p>
+                    `;
+                } else {
+                    resultDiv.className = 'result error';
+                    resultDiv.innerHTML = `<h3>❌ 错误</h3><p>${result.error || '处理失败'}</p>`;
+                }
+                
+                resultDiv.style.display = 'block';
+            } catch (error) {
+                const resultDiv = document.getElementById('decrypt-result');
+                resultDiv.className = 'result error';
+                resultDiv.innerHTML = `<h3>❌ 错误</h3><p>网络请求失败: ${error.message}</p>`;
+                resultDiv.style.display = 'block';
+            } finally {
+                decryptBtn.disabled = false;
+                decryptBtn.textContent = '提取水印';
+            }
+        });
+
+        // 图片预览功能
+        document.getElementById('encrypt-image').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    let preview = document.querySelector('#encrypt-tab .image-preview');
+                    if (!preview) {
+                        preview = document.createElement('img');
+                        preview.className = 'image-preview';
+                        document.getElementById('encrypt-form').appendChild(preview);
+                    }
+                    preview.src = event.target.result;
+                    preview.style.display = 'block';
+                }
+                reader.readAsDataURL(file);
+            }
+        });
+
+        document.getElementById('decrypt-image').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    let preview = document.querySelector('#decrypt-tab .image-preview');
+                    if (!preview) {
+                        preview = document.createElement('img');
+                        preview.className = 'image-preview';
+                        document.getElementById('decrypt-form').appendChild(preview);
+                    }
+                    preview.src = event.target.result;
+                    preview.style.display = 'block';
+                }
+                reader.readAsDataURL(file);
+            }
+        });
+    </script>
+</body>
+</html>
