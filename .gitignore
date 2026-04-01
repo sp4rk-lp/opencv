@@ -47,6 +47,7 @@ frontend/package-lock.json
 .env
 .env.local
 .env.production
+.env.example
 
 # Test files
 test_*.py

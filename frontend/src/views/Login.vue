@@ -1,0 +1,181 @@
+<template>
+  <div class="auth-page">
+    <div class="auth-container">
+      <el-card class="auth-card">
+        <template #header>
+          <div class="card-header">
+            <h2>用户登录</h2>
+            <p class="subtitle">登录账号继续使用盲水印功能</p>
+          </div>
+        </template>
+
+        <el-form :model="form" :rules="rules" ref="loginFormRef" label-width="80px">
+          <el-form-item label="用户名" prop="username">
+            <el-input 
+              v-model="form.username" 
+              placeholder="请输入用户名"
+              prefix-icon="User"
+              @keyup.enter="handleSubmit"
+            />
+          </el-form-item>
+
+          <el-form-item label="密码" prop="password">
+            <el-input 
+              v-model="form.password" 
+              type="password" 
+              placeholder="请输入密码"
+              prefix-icon="Lock"
+              show-password
+              @keyup.enter="handleSubmit"
+            />
+          </el-form-item>
+
+          <el-form-item>
+            <el-button 
+              type="primary" 
+              style="width: 100%" 
+              @click="handleSubmit" 
+              :loading="loading"
+              size="large"
+            >
+              {{ loading ? '登录中...' : '登录' }}
+            </el-button>
+          </el-form-item>
+
+          <div class="form-footer">
+            <span>还没有账号？</span>
+            <router-link to="/register" class="link">立即注册</router-link>
+          </div>
+        </el-form>
+      </el-card>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+
+const router = useRouter()
+const loginFormRef = ref(null)
+const loading = ref(false)
+
+const form = reactive({
+  username: '',
+  password: ''
+})
+
+const rules = {
+  username: [
+    { required: true, message: '请输入用户名', trigger: 'blur' },
+    { min: 3, max: 20, message: '用户名长度必须在 3-20 个字符之间', trigger: 'blur' }
+  ],
+  password: [
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 6, message: '密码长度至少为 6 个字符', trigger: 'blur' }
+  ]
+}
+
+const handleSubmit = async () => {
+  if (!loginFormRef.value) return
+  
+  await loginFormRef.value.validate(async (valid) => {
+    if (!valid) return
+
+    loading.value = true
+
+    try {
+      const response = await fetch('/api/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          username: form.username,
+          password: form.password
+        })
+      })
+
+      const result = await response.json()
+
+      if (result.success) {
+        ElMessage.success('登录成功')
+        
+        // 保存用户信息到 localStorage
+        const user = {
+          user_id: result.user_id,
+          username: result.username,
+          password_img: result.password_img || 1,
+          password_wm: result.password_wm || 1
+        }
+        localStorage.setItem('blindtest_user', JSON.stringify(user))
+        
+        // 跳转到主页（水印功能页面）
+        router.push('/home')
+      } else {
+        ElMessage.error(result.error || '登录失败')
+      }
+    } catch (error) {
+      console.error('登录错误:', error)
+      ElMessage.error('网络错误，请稍后重试')
+    } finally {
+      loading.value = false
+    }
+  })
+}
+</script>
+
+<style scoped>
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+.auth-container {
+  width: 100%;
+  max-width: 450px;
+  padding: 20px;
+}
+
+.auth-card {
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+  border-radius: 12px;
+}
+
+.card-header {
+  text-align: center;
+}
+
+.card-header h2 {
+  margin: 0 0 10px 0;
+  color: #303133;
+  font-size: 24px;
+}
+
+.subtitle {
+  margin: 0;
+  color: #909399;
+  font-size: 14px;
+}
+
+.form-footer {
+  text-align: center;
+  margin-top: 15px;
+  color: #606266;
+}
+
+.link {
+  color: #409EFF;
+  text-decoration: none;
+  margin-left: 5px;
+  font-weight: 500;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+</style>

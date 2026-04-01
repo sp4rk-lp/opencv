@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # coding=utf-8
 """
-盲水印API接口 - Flask后端 (仅文本水印功能)
+盲水印 API 接口 - Flask 后端 (仅文本水印功能) - MySQL 持久化版本
 """
 import os
 import uuid
@@ -14,12 +14,21 @@ import json
 import base64
 from werkzeug.utils import secure_filename
 import gc  # 导入垃圾回收模块
+from db_config import init_db_pool
+from db_models import init_db, save_user, get_user, save_watermark_record, save_extract_record, get_watermark_records, get_extract_records
+import hashlib
 
 app = Flask(__name__)
-CORS(app)  # 最简单的CORS配置
+CORS(app)  # 最简单的 CORS 配置
 
-# 存储用户信息的简单字典（实际应用中应使用数据库）
-user_keys = {}
+# 初始化数据库连接池和表结构
+try:
+    init_db_pool()
+    init_db()
+    print("数据库初始化成功")
+except Exception as e:
+    print(f"数据库初始化失败：{e}")
+    print("警告：数据库未初始化，部分功能可能无法使用")
 
 # 临时文件存储路径
 TEMP_DIR = os.path.join(os.path.dirname(__file__), 'temp')
@@ -32,18 +41,93 @@ ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg'}
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
-def save_user_key(user_id, password_img, password_wm):
-    """保存用户密钥"""
-    user_keys[user_id] = {
-        'password_img': password_img,
-        'password_wm': password_wm
-    }
+def hash_password(password):
+    """密码哈希加密"""
+    return hashlib.sha256(password.encode()).hexdigest()
 
+def register_user(username, password):
+    """注册用户"""
+    from db_config import get_connection, close_connection
+    
+    conn = None
+    cursor = None
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        
+        # 检查用户名是否已存在
+        cursor.execute("SELECT id FROM users WHERE username = %s", (username,))
+        if cursor.fetchone():
+            return {'success': False, 'error': '用户名已存在'}
+        
+        # 生成用户 ID 和密码
+        user_id = str(uuid.uuid4())
+        password_hash = hash_password(password)
+        
+        # 默认密码设置为 1
+        password_img = 1
+        password_wm = 1
+        
+        # 插入新用户
+        cursor.execute("""
+            INSERT INTO users (user_id, username, password_hash, password_img, password_wm) 
+            VALUES (%s, %s, %s, %s, %s)
+        """, (user_id, username, password_hash, password_img, password_wm))
+        
+        conn.commit()
+        
+        return {
+            'success': True,
+            'user_id': user_id,
+            'message': '注册成功'
+        }
+        
+    except Exception as e:
+        print(f"注册用户失败：{e}")
+        if conn:
+            conn.rollback()
+        return {'success': False, 'error': str(e)}
+    finally:
+        close_connection(conn, cursor)
 
-def get_user_key(user_id):
-    """获取用户密钥"""
-    return user_keys.get(user_id)
-
+def login_user(username, password):
+    """用户登录"""
+    from db_config import get_connection, close_connection
+    
+    conn = None
+    cursor = None
+    
+    try:
+        conn = get_connection()
+        cursor = conn.cursor(dictionary=True)
+        
+        password_hash = hash_password(password)
+        
+        cursor.execute("""
+            SELECT user_id, username, password_img, password_wm 
+            FROM users 
+            WHERE username = %s AND password_hash = %s
+        """, (username, password_hash))
+        
+        user = cursor.fetchone()
+        
+        if user:
+            return {
+                'success': True,
+                'user_id': user['user_id'],
+                'username': user['username'],
+                'password_img': user['password_img'],
+                'password_wm': user['password_wm']
+            }
+        else:
+            return {'success': False, 'error': '用户名或密码错误'}
+            
+    except Exception as e:
+        print(f"用户登录失败：{e}")
+        return {'success': False, 'error': str(e)}
+    finally:
+        close_connection(conn, cursor)
 
 @app.route('/api/encrypt', methods=['POST'])
 def encrypt():
@@ -56,9 +140,6 @@ def encrypt():
         user_id = data.get('user_id', str(uuid.uuid4()))
         password_img = int(data.get('password_img', 1))
         password_wm = int(data.get('password_wm', 1))
-
-        # 保存用户密钥
-        save_user_key(user_id, password_img, password_wm)
 
         if not image_file or not wm_content:
             return jsonify({'error': '缺少必要参数'}), 400
@@ -117,7 +198,27 @@ def encrypt():
             'message': '文本水印嵌入成功'
         }
 
-        print(f"返回给前端的文件名: {output_filename}, 水印长度: {result['wm_length']}")
+        print(f"返回给前端的文件名：{output_filename}, 水印长度：{result['wm_length']}")
+        
+        # 保存到数据库
+        try:
+            record_id = save_watermark_record(
+                user_id=user_id,
+                original_filename=original_filename,
+                output_filename=output_filename,
+                wm_content=wm_content,
+                wm_length=wm_bit_length,
+                wm_shape=wm_bit_shape,
+                password_img=password_img,
+                password_wm=password_wm,
+                file_path=output_img_path
+            )
+            if record_id:
+                print(f"水印记录已保存到数据库，ID: {record_id}")
+                result['record_id'] = record_id
+        except Exception as e:
+            print(f"保存水印记录失败：{e}")
+        
         return jsonify(result)
 
     except Exception as e:
@@ -376,9 +477,42 @@ def decrypt():
 
         if not success:
             print("所有提取尝试都失败了")
+            
+            # 保存失败记录到数据库
+            try:
+                save_extract_record(
+                    user_id=user_id,
+                    filename=secure_filename(image_file.filename),
+                    extracted_wm='',
+                    password_img=password_img,
+                    password_wm=password_wm,
+                    wm_length=wm_length,
+                    file_path=temp_img_path,
+                    is_success=False,
+                    error_message='无法提取文本水印，请确保图片包含水印且参数正确'
+                )
+            except Exception as e:
+                print(f"保存失败记录到数据库失败：{e}")
+            
             return jsonify({'error': '无法提取文本水印，请确保图片包含水印且参数正确'}), 500
 
-        print(f"最终提取的文本水印: {repr(extracted_wm)}")
+        print(f"最终提取的文本水印：{repr(extracted_wm)}")
+
+        # 保存到数据库
+        try:
+            save_extract_record(
+                user_id=user_id,
+                filename=secure_filename(image_file.filename),
+                extracted_wm=extracted_wm,
+                password_img=password_img,
+                password_wm=password_wm,
+                wm_length=wm_length,
+                file_path=temp_img_path,
+                is_success=True
+            )
+            print(f"提取记录已保存到数据库")
+        except Exception as e:
+            print(f"保存提取记录到数据库失败：{e}")
 
         # 返回结果
         result = {
@@ -428,19 +562,143 @@ def test():
     return jsonify({'message': 'API服务正常运行'})
 
 
-@app.route('/api/users/<user_id>', methods=['GET'])
-def get_user_info(user_id):
-    """获取用户信息接口"""
-    user_key = get_user_key(user_id)
-    if user_key:
+@app.route('/api/user/<user_id>/records', methods=['GET'])
+def get_user_records(user_id):
+    """获取用户的水印记录和提取记录"""
+    try:
+        # 获取水印嵌入记录
+        watermark_records = get_watermark_records(user_id=user_id, limit=100)
+        
+        # 获取水印提取记录
+        extract_records = get_extract_records(user_id=user_id, limit=100)
+        
+        # 转换时间格式为字符串
+        def format_record(record):
+            r = dict(record)
+            if 'created_at' in r and r['created_at']:
+                r['created_at'] = r['created_at'].strftime('%Y-%m-%d %H:%M:%S')
+            return r
+        
         return jsonify({
             'success': True,
-            'user_id': user_id,
-            'password_img': user_key['password_img'],
-            'password_wm': user_key['password_wm']
+            'watermark_records': [format_record(r) for r in watermark_records],
+            'extract_records': [format_record(r) for r in extract_records]
         })
-    else:
-        return jsonify({'success': False, 'error': '用户不存在'}), 404
+        
+    except Exception as e:
+        print(f"获取用户记录失败：{e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/api/user/<user_id>/download/<int:record_id>', methods=['GET'])
+def download_watermark_file(user_id, record_id):
+    """下载水印记录的文件（输出图片）"""
+    try:
+        from db_models import get_watermark_records
+        
+        # 获取记录
+        records = get_watermark_records(user_id=user_id, limit=1000)
+        record = None
+        for r in records:
+            if r['id'] == record_id:
+                record = r
+                break
+        
+        if not record:
+            return jsonify({'error': '记录不存在'}), 404
+        
+        # 获取输出文件路径（嵌入水印后的图片 - 图片 3）
+        file_path = record.get('file_path')
+        if not file_path or not os.path.exists(file_path):
+            # 尝试从 temp 目录查找
+            filename = record['output_filename']
+            file_path = os.path.join(TEMP_DIR, filename)
+        
+        if os.path.exists(file_path):
+            print(f"[INFO] 下载输出图片：{file_path}")
+            return send_file(file_path, as_attachment=True, 
+                           download_name=record['original_filename'])
+        else:
+            print(f"[ERROR] 文件不存在：{file_path}")
+            return jsonify({'error': '文件不存在'}), 404
+            
+    except Exception as e:
+        print(f"下载文件失败：{e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/user/<user_id>/watermark-image/<int:record_id>', methods=['GET'])
+def get_watermark_image(user_id, record_id):
+    """获取原始水印图片（用于显示在水印内容列）"""
+    try:
+        from db_models import get_watermark_records
+        
+        # 获取记录
+        records = get_watermark_records(user_id=user_id, limit=1000)
+        record = None
+        for r in records:
+            if r['id'] == record_id:
+                record = r
+                break
+        
+        if not record:
+            return jsonify({'error': '记录不存在'}), 404
+        
+        wm_type = record.get('wm_type', 'text')
+        
+        if wm_type == 'image':
+            # 图片水印：返回原始水印图片（图片 2）
+            wm_content = record.get('wm_content')  # 水印图片路径
+            if wm_content and os.path.exists(wm_content):
+                file_path = wm_content
+                print(f"[INFO] 获取原始水印图片：{file_path}")
+            else:
+                return jsonify({'error': '水印图片不存在'}), 404
+        else:
+            return jsonify({'error': '该记录不是图片水印'}), 400
+        
+        if os.path.exists(file_path):
+            return send_file(file_path, mimetype='image/png')
+        else:
+            return jsonify({'error': '文件不存在'}), 404
+            
+    except Exception as e:
+        print(f"获取水印图片失败：{e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/user/<user_id>/delete/<int:record_id>', methods=['DELETE'])
+def delete_watermark_record(user_id, record_id):
+    """删除水印记录（软删除）"""
+    try:
+        from db_models import delete_watermark_record as db_delete
+        
+        # 验证记录属于该用户
+        from db_models import get_watermark_records
+        records = get_watermark_records(user_id=user_id, limit=1000)
+        record_exists = any(r['id'] == record_id for r in records)
+        
+        if not record_exists:
+            return jsonify({'success': False, 'error': '记录不存在或不属于该用户'}), 404
+        
+        # 执行删除
+        deleted = db_delete(record_id)
+        
+        if deleted:
+            print(f"[INFO] 删除记录成功：ID={record_id}")
+            return jsonify({'success': True, 'message': '删除成功'})
+        else:
+            return jsonify({'success': False, 'error': '删除失败'}), 500
+            
+    except Exception as e:
+        print(f"删除记录失败：{e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @app.route('/api/list-files', methods=['GET'])
@@ -454,17 +712,256 @@ def list_files():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/register', methods=['POST'])
+def register():
+    """用户注册接口"""
+    data = request.get_json()
+    
+    if not data:
+        return jsonify({'success': False, 'error': '请求数据为空'}), 400
+    
+    username = data.get('username', '').strip()
+    password = data.get('password', '')
+    
+    if not username or not password:
+        return jsonify({'success': False, 'error': '用户名和密码不能为空'}), 400
+    
+    if len(username) < 3 or len(username) > 20:
+        return jsonify({'success': False, 'error': '用户名长度必须在 3-20 个字符之间'}), 400
+    
+    if len(password) < 6:
+        return jsonify({'success': False, 'error': '密码长度至少为 6 个字符'}), 400
+    
+    result = register_user(username, password)
+    
+    if result['success']:
+        return jsonify(result), 201
+    else:
+        status_code = 409 if '已存在' in result.get('error', '') else 400
+        return jsonify(result), status_code
+
+
+@app.route('/api/login', methods=['POST'])
+def login():
+    """用户登录接口"""
+    data = request.get_json()
+    
+    if not data:
+        return jsonify({'success': False, 'error': '请求数据为空'}), 400
+    
+    username = data.get('username', '').strip()
+    password = data.get('password', '')
+    
+    if not username or not password:
+        return jsonify({'success': False, 'error': '用户名和密码不能为空'}), 400
+    
+    result = login_user(username, password)
+    
+    if result['success']:
+        return jsonify(result), 200
+    else:
+        return jsonify(result), 401
+
+
+@app.route('/api/image_embed', methods=['POST'])
+def image_embed():
+    """图片水印嵌入接口 - 在图片中嵌入另一个图片水印"""
+    try:
+        # 获取上传的数据
+        image_file = request.files.get('image')
+        wm_image_file = request.files.get('wm_image')
+        password_img = int(request.form.get('password_img', 1))
+        password_wm = int(request.form.get('password_wm', 1))
+        user_id = request.form.get('user_id')  # 可选的用户 ID
+        
+        print(f"[DEBUG] 接收到 user_id: {user_id}")
+
+        if not image_file or not wm_image_file:
+            return jsonify({'error': '缺少必要参数：需要原始图片和水印图片'}), 400
+
+        # 检查文件扩展名
+        if not allowed_file(image_file.filename) or not allowed_file(wm_image_file.filename):
+            return jsonify({'error': '不支持的文件格式，仅支持 PNG 和 JPG/JPEG'}), 400
+
+        # 生成临时文件路径
+        original_filename = secure_filename(image_file.filename)
+        file_ext = original_filename.rsplit('.', 1)[1].lower()
+        
+        temp_img_path = os.path.join(TEMP_DIR, f"temp_{uuid.uuid4().hex}.{file_ext}")
+        temp_wm_path = os.path.join(TEMP_DIR, f"wm_{uuid.uuid4().hex}.png")
+        output_filename = f"image_watermarked_{uuid.uuid4().hex}.{file_ext}"
+        output_img_path = os.path.join(TEMP_DIR, output_filename)
+
+        # 保存上传的文件
+        image_file.save(temp_img_path)
+        wm_image_file.save(temp_wm_path)
+
+        print(f"原始图片保存到：{temp_img_path}")
+        print(f"水印图片保存到：{temp_wm_path}")
+        
+        # 验证文件是否存在
+        if not os.path.exists(temp_img_path):
+            print(f"错误：原始图片保存失败：{temp_img_path}")
+            return jsonify({'error': '原始图片保存失败'}), 500
+        
+        if not os.path.exists(temp_wm_path):
+            print(f"错误：水印图片保存失败：{temp_wm_path}")
+            return jsonify({'error': '水印图片保存失败'}), 500
+
+        # 创建水印对象并嵌入图片水印
+        print("开始创建水印对象...")
+        bwm = WaterMark(password_wm=password_wm, password_img=password_img)
+        
+        print(f"读取原始图片：{temp_img_path}")
+        bwm.read_img(temp_img_path)
+        
+        print(f"读取水印图片：{temp_wm_path}, mode='img'")
+        bwm.read_wm(temp_wm_path, mode='img')  # 明确指定 mode='img'
+        
+        print("开始嵌入水印...")
+        bwm.embed(output_img_path)
+
+        print(f"图片水印嵌入完成，保存到：{output_img_path}")
+
+        # 验证文件是否存在
+        if not os.path.exists(output_img_path):
+            print(f"错误：生成的文件不存在：{output_img_path}")
+            return jsonify({'error': '生成的文件不存在'}), 500
+
+        # 如果没有提供 user_id，生成一个临时的
+        if not user_id:
+            user_id = str(uuid.uuid4())
+            print(f"[WARNING] 未提供 user_id，已生成临时 ID: {user_id}")
+        else:
+            print(f"[INFO] 使用提供的 user_id: {user_id}")
+
+        # 获取水印图片的尺寸
+        import cv2
+        wm_img = cv2.imread(temp_wm_path)
+        if wm_img is not None:
+            wm_height, wm_width = wm_img.shape[:2]
+            wm_shape_str = f"{wm_width}x{wm_height}"  # 格式：宽 x 高
+            print(f"[INFO] 水印图片尺寸：{wm_shape_str}")
+        else:
+            wm_shape_str = "未知"
+            print(f"[WARNING] 无法读取水印图片尺寸")
+
+        # 保存到数据库（如果有 user_id）
+        try:
+            from db_models import save_watermark_record
+            record_id = save_watermark_record(
+                user_id=user_id,
+                original_filename=original_filename,
+                output_filename=output_filename,
+                wm_type='image',  # 标记为图片水印
+                wm_content=temp_wm_path,  # 保存水印图片路径
+                wm_length=None,  # 图片水印不需要长度
+                wm_shape=wm_shape_str,  # 格式：宽 x 高
+                password_img=password_img,
+                password_wm=password_wm,
+                file_path=output_img_path
+            )
+            if record_id:
+                print(f"✅ 图片水印记录已保存到数据库，ID: {record_id}")
+            else:
+                print(f"❌ 数据库保存返回 None")
+        except Exception as db_error:
+            print(f"❌ 数据库保存失败：{db_error}")
+            import traceback
+            traceback.print_exc()
+            # 不影响主要功能，继续返回成功
+
+        result = {
+            'success': True,
+            'output_file': output_filename,
+            'message': '图片水印嵌入成功'
+        }
+        
+        return jsonify(result)
+
+    except Exception as e:
+        print(f"图片水印嵌入失败：{str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/image_extract', methods=['POST'])
+def image_extract():
+    """图片水印提取接口 - 从图片中提取图片水印"""
+    try:
+        # 获取上传的数据
+        image_file = request.files.get('image')
+        wm_width = int(request.form.get('wm_width', 64))
+        wm_height = int(request.form.get('wm_height', 64))
+        password_img = int(request.form.get('password_img', 1))
+        password_wm = int(request.form.get('password_wm', 1))
+
+        if not image_file:
+            return jsonify({'error': '缺少必要参数：需要含水印的图片'}), 400
+
+        # 检查文件扩展名
+        if not allowed_file(image_file.filename):
+            return jsonify({'error': '不支持的文件格式，仅支持 PNG 和 JPG/JPEG'}), 400
+
+        # 生成临时文件路径
+        original_filename = secure_filename(image_file.filename)
+        file_ext = original_filename.rsplit('.', 1)[1].lower()
+        
+        temp_img_path = os.path.join(TEMP_DIR, f"extract_{uuid.uuid4().hex}.{file_ext}")
+        output_wm_filename = f"extracted_wm_{uuid.uuid4().hex}.png"
+        output_wm_path = os.path.join(TEMP_DIR, output_wm_filename)
+
+        # 保存上传的文件
+        image_file.save(temp_img_path)
+
+        print(f"含水印图片保存到：{temp_img_path}")
+        print(f"准备提取水印，尺寸：{wm_width}x{wm_height}")
+
+        # 创建水印对象并提取图片水印
+        bwm = WaterMark(password_wm=password_wm, password_img=password_img)
+        # 注意：提取时 wm_shape 是必需的，这里使用元组形式 (宽，高)
+        bwm.extract(filename=temp_img_path, wm_shape=(wm_width, wm_height), out_wm_name=output_wm_path)
+
+        print(f"图片水印提取完成，保存到：{output_wm_path}")
+
+        # 验证文件是否存在
+        if not os.path.exists(output_wm_path):
+            print(f"错误：提取的文件不存在：{output_wm_path}")
+            return jsonify({'error': '提取的水印文件不存在'}), 500
+
+        result = {
+            'success': True,
+            'extracted_wm': output_wm_filename,
+            'message': '图片水印提取成功'
+        }
+        
+        return jsonify(result)
+
+    except Exception as e:
+        print(f"图片水印提取失败：{str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
 if __name__ == '__main__':
-    print("盲水印API服务启动中...")
-    print("服务地址: http://localhost:5000")
+    print("盲水印 API 服务启动中...")
+    print("服务地址：http://localhost:5000")
     print("当前工作目录:", os.getcwd())
     print("临时文件目录绝对路径:", os.path.abspath(TEMP_DIR))
-    print("支持的文件格式: PNG, JPG, JPEG")
-    print("API文档:")
-    print("  POST /api/encrypt - 图片加密(文本水印)")
-    print("  POST /api/decrypt - 图片解密(文本水印) - 参数: image(必填), user_id(必填), password_img, password_wm, wm_length(可选)")
+    print("支持的文件格式：PNG, JPG, JPEG")
+    print("API 文档:")
+    print("  POST /api/encrypt - 图片加密 (文本水印)")
+    print("  POST /api/decrypt - 图片解密 (文本水印) - 参数：image(必填), user_id(必填), password_img, password_wm, wm_length(可选)")
+    print("  POST /api/image_embed - 图片水印嵌入 (图片水印)")
+    print("  POST /api/image_extract - 图片水印提取 (图片水印)")
     print("  GET  /api/download/<filename> - 下载文件")
     print("  GET  /api/test - 测试接口")
     print("  GET  /api/users/<user_id> - 获取用户信息")
     print("  GET  /api/list-files - 列出临时文件（调试用）")
+    print("  POST /api/register - 用户注册")
+    print("  POST /api/login - 用户登录")
+    print("  GET  /api/user/<user_id>/records - 获取用户的水印记录和提取记录")
+    print("  GET  /api/user/<user_id>/download/<record_id> - 下载水印记录的文件")
     app.run(debug=False, host='0.0.0.0', port=5000)  # 禁用调试模式

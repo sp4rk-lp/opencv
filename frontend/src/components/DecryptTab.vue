@@ -12,7 +12,7 @@
         >
           <div v-if="!form.image" class="upload-placeholder">
             <el-icon class="upload-icon"><Plus /></el-icon>
-            <span>拖拽含水印图片到此处或点击上传<br/>(支持PNG, JPG, JPEG格式)</span>
+            <span>拖拽含水印图片到此处或点击上传<br/>(支持 PNG, JPG, JPEG 格式)</span>
           </div>
           <div v-else class="image-preview">
             <img :src="form.imagePreview" alt="图片预览" />
@@ -20,25 +20,24 @@
         </el-upload>
       </el-form-item>
 
-      <el-form-item label="用户ID" prop="userIdInput">
-        <el-input
-          v-model="form.userIdInput"
-          placeholder="请输入加密时的用户ID"
-          :value="props.userId"
-        />
+      <el-form-item label="图片密钥" prop="passwordImg">
+        <el-input-number v-model="form.passwordImg" :min="1" :max="1000000" />
         <el-text type="info" style="margin-top: 5px; display: block;">
-          请输入加密时保存的用户ID，系统将使用加密时的密钥进行解密
+          请输入加密时使用的图片密钥
         </el-text>
       </el-form-item>
-
-      <el-form-item label="水印长度">
-        <el-input
-          v-model="form.wmLength"
-          type="number"
-          placeholder="可选：请输入水印长度以提高提取准确性"
-        />
+      
+      <el-form-item label="水印密钥" prop="passwordWm">
+        <el-input-number v-model="form.passwordWm" :min="1" :max="1000000" />
         <el-text type="info" style="margin-top: 5px; display: block;">
-          提示：如果您知道水印长度，输入可显著提高提取准确性
+          请输入加密时使用的水印密钥
+        </el-text>
+      </el-form-item>
+      
+      <el-form-item label="水印长度" prop="wmLength">
+        <el-input-number v-model="form.wmLength" :min="1" :max="10000" placeholder="请输入水印长度" />
+        <el-text type="info" style="margin-top: 5px; display: block;">
+          提示：输入水印长度可提高提取准确性
         </el-text>
       </el-form-item>
 
@@ -47,7 +46,7 @@
           type="primary" 
           @click="submitDecrypt" 
           :loading="loading"
-          :disabled="!form.image || !form.userIdInput"
+          :disabled="!form.image"
         >
           {{ loading ? '处理中...' : '提取水印' }}
         </el-button>
@@ -95,20 +94,22 @@ const loading = ref(false)
 const form = reactive({
   image: null,
   imagePreview: '',
-  userIdInput: props.userId,
-  wmLength: '' // 添加水印长度字段
+  passwordImg: 1,
+  passwordWm: 1,
+  wmLength: ''
 })
 
-// 监听props.userId的变化，自动更新userIdInput
+// 监听 props.userId 的变化，自动更新 userIdInput
 watch(() => props.userId, (newVal) => {
-  if (newVal && !form.userIdInput) {
-    form.userIdInput = newVal
-  }
+  // 已移除 user_id 相关逻辑
 })
 
 const rules = {
-  userIdInput: [
-    { required: true, message: '请输入用户ID', trigger: 'blur' }
+  passwordImg: [
+    { required: true, message: '请输入图片密钥', trigger: 'blur' }
+  ],
+  passwordWm: [
+    { required: true, message: '请输入水印密钥', trigger: 'blur' }
   ]
 }
 
@@ -126,12 +127,8 @@ const handleImageChange = (file) => {
 }
 
 const submitDecrypt = async () => {
-  if (!form.image || !form.userIdInput) {
-    if (!form.image) {
-      ElMessage.error('请先选择图片')
-    } else {
-      ElMessage.error('请输入用户ID')
-    }
+  if (!form.image) {
+    ElMessage.error('请先选择图片')
     return
   }
 
@@ -139,19 +136,28 @@ const submitDecrypt = async () => {
     loading.value = true
     const formData = new FormData()
     formData.append('image', form.image)
-    formData.append('user_id', form.userIdInput)
+    formData.append('password_img', form.passwordImg)
+    formData.append('password_wm', form.passwordWm)
     // 如果提供了水印长度，也发送该参数
     if (form.wmLength && parseInt(form.wmLength) > 0) {
       formData.append('wm_length', parseInt(form.wmLength))
     }
-    // 固定使用文本模式，不再发送wm_mode参数
+    // 固定使用文本模式，不再发送 wm_mode 参数
 
-    // 使用相对路径，通过Vite代理转发到后端
+    console.log('开始发送解密请求...')
+    console.log('文件:', form.image.name)
+    console.log('图片密钥:', form.passwordImg)
+    console.log('水印密钥:', form.passwordWm)
+    console.log('水印长度:', form.wmLength || '未指定')
+
+    // 使用相对路径，通过 Vite 代理转发到后端
     const response = await axios.post('/api/decrypt', formData, {
       headers: {
         'Content-Type': 'multipart/form-data'
       }
     })
+
+    console.log('解密响应:', response.data)
 
     if (response.data.success) {
       result.success = true
@@ -173,8 +179,10 @@ const submitDecrypt = async () => {
     result.type = 'error'
     result.title = '请求失败'
     result.message = error.response?.data?.error || error.message
-    ElMessage.error('网络请求失败')
-    console.error('解密错误:', error)
+    ElMessage.error('网络请求失败：' + (error.message || '请检查后端服务是否运行'))
+    console.error('解密错误详情:', error)
+    console.error('错误响应:', error.response?.data)
+    console.error('错误状态码:', error.response?.status)
   } finally {
     loading.value = false
   }
@@ -186,8 +194,9 @@ const resetForm = () => {
   }
   form.image = null
   form.imagePreview = ''
-  form.userIdInput = props.userId
-  form.wmLength = '' // 重置水印长度
+  form.passwordImg = 1
+  form.passwordWm = 1
+  form.wmLength = ''
   result.message = ''
   result.extractedWm = ''
   result.success = false

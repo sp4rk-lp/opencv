@@ -129,13 +129,30 @@ const submitEncrypt = async () => {
   try {
     loading.value = true
     const formData = new FormData()
+    
+    // 获取当前登录用户的 user_id
+    const userStr = localStorage.getItem('blindtest_user')
+    let currentUserId = ''
+    if (userStr) {
+      try {
+        const user = JSON.parse(userStr)
+        currentUserId = user.user_id || ''
+      } catch (e) {
+        console.error('解析用户信息失败:', e)
+      }
+    }
+    
     formData.append('image', form.image)
     formData.append('wm_content', form.wmContent)
-    // 固定为文本模式，不再发送wm_mode参数
+    // 固定为文本模式，不再发送 wm_mode 参数
     formData.append('password_img', form.passwordImg)
     formData.append('password_wm', form.passwordWm)
+    // 添加 user_id 参数
+    if (currentUserId) {
+      formData.append('user_id', currentUserId)
+    }
 
-    // 使用相对路径，通过Vite代理转发到后端
+    // 使用相对路径，通过 Vite 代理转发到后端
     const response = await axios.post('/api/encrypt', formData, {
       headers: {
         'Content-Type': 'multipart/form-data'
