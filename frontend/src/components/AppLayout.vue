@@ -6,8 +6,13 @@
         <h1>盲水印图片产权保护系统</h1>
       </div>
       <div class="header-right">
-        <!-- 返回按钮 -->
-        <el-button @click="goBack" icon="ArrowLeft" size="small">
+        <!-- 返回按钮（只在个人中心页面显示） -->
+        <el-button 
+          v-if="isProfilePage" 
+          @click="goBack" 
+          icon="ArrowLeft" 
+          size="small"
+        >
           返回首页
         </el-button>
         
@@ -46,11 +51,11 @@
           <el-icon size="28"><picture-filled /></el-icon>
           <span>图片水印</span>
         </div>
-        <div class="nav-block" @click="navigateTo('/batch')">
+        <div class="nav-block" :class="{ active: isActive('/batch') }" @click="navigateTo('/batch')">
           <el-icon size="28"><files /></el-icon>
           <span>批量操作</span>
         </div>
-        <div class="nav-block" @click="navigateTo('/security')">
+        <div class="nav-block" :class="{ active: isActive('/security') }" @click="navigateTo('/security')">
           <el-icon size="28"><lock /></el-icon>
           <span>抗攻击验证</span>
         </div>
@@ -65,7 +70,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, SwitchButton, User, HomeFilled, PictureFilled, Files, Lock, ArrowLeft } from '@element-plus/icons-vue'
@@ -73,6 +78,11 @@ import { ArrowDown, SwitchButton, User, HomeFilled, PictureFilled, Files, Lock, 
 const router = useRouter()
 const route = useRoute()
 const currentUser = ref(null)
+
+// 判断是否是个人中心页
+const isProfilePage = computed(() => {
+  return route.path === '/profile'
+})
 
 // 加载当前用户信息
 onMounted(() => {
@@ -113,11 +123,7 @@ const handleCommand = async (command) => {
 
 // 导航到指定页面
 const navigateTo = (path) => {
-  if (path === '/batch' || path === '/security') {
-    ElMessage.info('该功能正在开发中...')
-  } else {
-    router.push(path)
-  }
+  router.push(path)
 }
 
 // 判断是否是当前激活的页面

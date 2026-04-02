@@ -6,6 +6,8 @@ import Register from '../views/Register.vue'
 import Home from '../views/Home.vue'
 import Profile from '../views/Profile.vue'
 import ImageWatermark from '../views/ImageWatermark.vue'
+import BatchWatermark from '../views/BatchWatermark.vue'
+import SecurityTest from '../views/SecurityTest.vue'
 
 const routes = [
   {
@@ -37,6 +39,18 @@ const routes = [
     name: 'ImageWatermark',
     component: ImageWatermark,
     meta: { requiresAuth: true, title: '图片水印' }
+  },
+  {
+    path: '/batch',
+    name: 'BatchWatermark',
+    component: BatchWatermark,
+    meta: { requiresAuth: true, title: '批量操作' }
+  },
+  {
+    path: '/security',
+    name: 'SecurityTest',
+    component: SecurityTest,
+    meta: { requiresAuth: true, title: '抗攻击验证' }
   }
 ]
 
@@ -74,8 +88,8 @@ router.beforeEach((to, from, next) => {
     console.log('未登录')
   }
   
-  // 访问 /home 需要登录
-  if (to.path === '/home' && !isAuthenticated) {
+  // 访问 /home、/batch 或 /security 需要登录
+  if ((to.path === '/home' || to.path === '/batch' || to.path === '/security') && !isAuthenticated) {
     console.log('→ 未登录，跳转到 /login')
     return next('/login')
   }

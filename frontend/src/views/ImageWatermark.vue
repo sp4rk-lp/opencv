@@ -439,11 +439,22 @@ const downloadResult = (filename) => {
   border-radius: 6px;
 }
 
+:deep(.el-tabs) {
+  max-width: 100%;
+  margin: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(10px);
+}
+
 :deep(.el-tabs__header) {
   margin-bottom: 20px;
   background: linear-gradient(135deg, #5a67d8 0%, #6b46c1 100%);
   padding: 15px 20px;
   border-bottom: none;
+  border-radius: 16px 16px 0 0;
 }
 
 :deep(.el-tabs__item) {

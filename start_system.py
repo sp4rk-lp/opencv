@@ -22,20 +22,22 @@ def check_port(port):
         return False
 
 def start_flask():
-    """启动Flask后端服务"""
-    print("正在启动Flask后端服务...")
-    os.chdir(os.path.dirname(__file__))  # 切换到项目根目录
+    """启动 Flask 后端服务"""
+    print("正在启动 Flask 后端服务...")
+    project_dir = os.path.dirname(os.path.abspath(__file__))
+    os.chdir(project_dir)  # 切换到项目根目录
     try:
         subprocess.run([sys.executable, "api.py"], check=True)
     except subprocess.CalledProcessError as e:
-        print(f"Flask服务启动失败: {e}")
+        print(f"Flask 服务启动失败：{e}")
     except KeyboardInterrupt:
-        print("\nFlask服务已停止")
+        print("\nFlask 服务已停止")
 
 def start_vue():
-    """启动Vue3前端服务"""
-    print("正在启动Vue3前端服务...")
-    frontend_dir = os.path.join(os.path.dirname(__file__), "frontend")
+    """启动 Vue3 前端服务"""
+    print("正在启动 Vue3 前端服务...")
+    project_dir = os.path.dirname(os.path.abspath(__file__))
+    frontend_dir = os.path.join(project_dir, "frontend")
     os.chdir(frontend_dir)
     
     # 检查是否已安装依赖
